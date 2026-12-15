@@ -62,11 +62,20 @@ static const char* restart_policy_to_string(libsystemd_restart_policy_t policy)
     }
 }
 
+/**
+ * @brief Text of the last column of a unit line: what the unit reports it is doing, else its description (may be NULL)
+ */
+static const char* service_info_text(const libsystemd_service_info_t* info)
+{
+    return (info->status_message != NULL) ? info->status_message : info->description;
+}
+
 static void print_service_info(const libsystemd_service_info_t* info)
 {
-    if (info->description != NULL)
+    const char* text = service_info_text(info);
+    if (text != NULL)
     {
-        Dmod_Printf("%-20s %-10s pid=%-6u %s\n", info->unit_name, state_to_string(info->status.state), info->status.pid, info->description);
+        Dmod_Printf("%-20s %-10s pid=%-6u %s\n", info->unit_name, state_to_string(info->status.state), info->status.pid, text);
     }
     else
     {

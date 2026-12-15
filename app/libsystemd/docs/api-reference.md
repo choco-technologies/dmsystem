@@ -17,7 +17,7 @@ a quick-reference summary, not a replacement for those.
 | `libsystemd_service_status_t` | struct | `{ dmosi_process_state_t state; dmosi_process_id_t pid; }` - a unit's current process state and PID. |
 | `libsystemd_service_type_t` | enum | `LIBSYSTEMD_SERVICE_TYPE_SIMPLE` (default) / `LIBSYSTEMD_SERVICE_TYPE_ONESHOT` / `LIBSYSTEMD_SERVICE_TYPE_LIBRARY` - from the unit's `type` key, see [configuration.md](configuration.md#keys). |
 | `libsystemd_restart_policy_t` | enum | `LIBSYSTEMD_RESTART_NO` (default) / `LIBSYSTEMD_RESTART_ALWAYS` / `LIBSYSTEMD_RESTART_ON_FAILURE` - from the unit's `restart` key, see [configuration.md](configuration.md#keys). |
-| `libsystemd_service_info_t` | struct | `{ const char* unit_name; const char* description; libsystemd_service_type_t type; libsystemd_restart_policy_t restart_policy; libsystemd_service_status_t status; }` - passed to `libsystemd_list()`'s visitor. |
+| `libsystemd_service_info_t` | struct | `{ const char* unit_name; const char* description; libsystemd_service_type_t type; libsystemd_restart_policy_t restart_policy; libsystemd_service_status_t status; const char* status_message; }` - `status_message` is what the unit reports it is doing (NULL when nothing), valid only during the visitor call. Passed to `libsystemd_list()`'s visitor. |
 | `libsystemd_visitor_t` | function pointer | `bool (*)(const libsystemd_service_info_t* info, void* user_ptr)` - return `false` to stop `libsystemd_list()` early. |
 
 ## Functions
@@ -211,6 +211,17 @@ order), stopping early if `visitor` returns `false`.
 - `-EINVAL` - `visitor` was `NULL`.
 - `0` - always returned otherwise, including when the registry is
   empty/uninitialized (there is simply nothing to visit).
+
+### `libsystemd_set_status_message(const char* unit_name, const char* message)`
+
+Sets the short text telling what a unit is doing now (`Listening`, `Requesting IP`). `service list` / `service status` show it in the last column instead of the unit's description; without a message the description is shown.
+
+- `unit_name` - the unit, or `NULL` for the unit whose process is the caller. A library unit has no process, so it passes the name it got in its service start.
+- `message` - copied, so it may be freed right after the call. Cut to `LIBSYSTEMD_STATUS_MESSAGE_MAX` (63) characters (not an error). `NULL` or `""` clears it.
+
+The message is cleared by itself when the unit starts, stops or its process exits (so a unit restarted by `restart=always` sets it again).
+
+Returns `0`, `-ENOENT` (no such unit, or `NULL` name and the caller is not a unit), `-ENODEV` (`libsystemd_core` is not loaded yet - ignore it).
 
 ### `libsystemd_load_rules(const char* rules_dir)`
 

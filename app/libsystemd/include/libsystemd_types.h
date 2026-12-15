@@ -39,6 +39,11 @@ typedef enum
     LIBSYSTEMD_RESTART_ON_FAILURE,  //!< Restart the unit only when its process exits on its own with a non-zero status.
 } libsystemd_restart_policy_t;
 
+/**
+ * @brief Longest status message of a unit, in characters (without the terminating zero). A longer one is cut.
+ */
+#define LIBSYSTEMD_STATUS_MESSAGE_MAX   63
+
 typedef struct
 {
     const char*                     unit_name;
@@ -46,6 +51,11 @@ typedef struct
     libsystemd_service_type_t       type;             //!< From the "type" ini key ("simple"/"oneshot"), defaults to ::LIBSYSTEMD_SERVICE_TYPE_SIMPLE.
     libsystemd_restart_policy_t     restart_policy;   //!< From the "restart" ini key ("no"/"always"/"on-failure"), defaults to ::LIBSYSTEMD_RESTART_NO.
     libsystemd_service_status_t     status;
+    /**
+     * What the unit reports it is doing now (see libsystemd_set_status_message()), or NULL when it reports nothing.
+     * Valid only during the call of the visitor: copy it if it is needed later.
+     */
+    const char*                     status_message;
 } libsystemd_service_info_t;
 
 /**

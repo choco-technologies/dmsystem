@@ -396,6 +396,12 @@ dmod_libsystemd_api_declaration(1.0, int, _status, ( const char* unit_name, libs
     return (impl != NULL) ? impl(unit_name, out_status) : -ENODEV;
 }
 
+dmod_libsystemd_api_declaration(1.0, int, _set_status_message, ( const char* unit_name, const char* message ))
+{
+    dmod_libsystemd_impl_set_status_message_t impl = ready_function(dmod_libsystemd_impl_set_status_message_sig);
+    return (impl != NULL) ? impl(unit_name, message) : -ENODEV;
+}
+
 dmod_libsystemd_api_declaration(1.0, int, _list, (libsystemd_visitor_t visitor, void* user_ptr))
 {
     dmod_libsystemd_impl_list_t impl = ready_function(dmod_libsystemd_impl_list_sig);

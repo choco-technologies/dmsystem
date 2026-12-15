@@ -69,6 +69,7 @@ struct libsystemd_service
     Dmod_Pid_t pid;                     //!< PID of the process currently tracked for this unit, or <= 0 if never started/not running.
     Dmod_Pid_t last_pid;                //!< PID of the most recent run, retained after `pid` is released so status can tell "never started" from "exited"; <= 0 only if the unit has never run.
     dmosi_process_exit_callback_handle_t exit_callback_handle;  //!< Handle of the dmosi exit callback registered for the current run (see libsystemd_attach_exit_callback()), or NULL if none is registered (not currently running, or registration failed/unsupported).
+    char status_message[LIBSYSTEMD_STATUS_MESSAGE_MAX + 1];  //!< What the unit reports it is doing (see libsystemd_core_set_status_message()); empty = nothing. Changed only under the registry lock.
     char* source;                       //!< Mount point whose configuration directory the unit (or its template) comes from (see libsystemd_add_config_dir()), or NULL for the units directory of libsystemd_core_scan(). Owned copy.
 };
 
@@ -229,6 +230,7 @@ int libsystemd_core_notify_main_pid(const char* unit_name, Dmod_Pid_t pid);
 int libsystemd_core_set_stop_semaphore(dmosi_semaphore_t wakeup);
 bool libsystemd_core_stop_requested(void);
 int libsystemd_core_status(const char* unit_name, libsystemd_service_status_t* out_status);
+int libsystemd_core_set_status_message(const char* unit_name, const char* message);
 int libsystemd_core_list(libsystemd_visitor_t visitor, void* user_ptr);
 int libsystemd_core_scan(const char* path);
 int libsystemd_core_parse_file(const char* file_path, libsystemd_service_t* service);
@@ -252,6 +254,18 @@ static void libsystemd_unlock(void)
     {
         dmosi_mutex_unlock(g_registry_lock);
     }
+}
+
+/**
+ * @brief Forget the status message of a unit (it started, stopped or exited)
+ *
+ * Takes the registry lock itself (it is recursive), only for the moment of the write.
+ */
+static void libsystemd_clear_status_message(libsystemd_service_t service)
+{
+    libsystemd_lock();
+    service->status_message[0] = '\0';
+    libsystemd_unlock();
 }
 
 // Defined with the configuration directory API at the end of this file.
@@ -1022,6 +1036,7 @@ static int libsystemd_start_library_service_internal(libsystemd_service_t servic
     }
     if (start == NULL) return enabled ? -EALREADY : 0;
     if (service->library_started && enabled) return -EALREADY;
+    libsystemd_clear_status_message(service);
     service->library_started = false;
     int rc = start(service->unit_name, service->argc, (const char* const*)service->argv);
     if (rc != 0) return rc;
@@ -1116,6 +1131,8 @@ static int libsystemd_start_service_internal(libsystemd_service_t service)
         return -EALREADY;
     }
 
+    libsystemd_clear_status_message(service);
+
     DMOD_LOG_INFO("Starting service '%s'\n", service->unit_name);
 
     // Dmod_RunModuleDetached(), not Dmod_SpawnModule(): the latter parents the new
@@ -1182,6 +1199,7 @@ static void libsystemd_service_exit_callback(dmosi_process_t process, int exit_s
     libsystemd_service_t service = (libsystemd_service_t)arg;
     service->exit_callback_handle = NULL;
     service->pid = -1;
+    libsystemd_clear_status_message(service);
 
     if (service->type == LIBSYSTEMD_SERVICE_TYPE_ONESHOT && exit_status == 0)
     {
@@ -1339,7 +1357,7 @@ static bool libsystemd_request_graceful_stop(libsystemd_service_t service)
  * }
  * @endcode
  */
-static int libsystemd_stop_service_internal(libsystemd_service_t service)
+static int libsystemd_stop_service_unit(libsystemd_service_t service)
 {
     if (service->type == LIBSYSTEMD_SERVICE_TYPE_LIBRARY)
     {
@@ -1385,6 +1403,19 @@ static int libsystemd_stop_service_internal(libsystemd_service_t service)
     service->pid = -1;
 
     return 0;
+}
+
+/**
+ * @brief Stop a unit (see libsystemd_stop_service_unit()) and forget its status message when it is stopped
+ */
+static int libsystemd_stop_service_internal(libsystemd_service_t service)
+{
+    int result = libsystemd_stop_service_unit(service);
+    if (result == 0 || result == -ESRCH)
+    {
+        libsystemd_clear_status_message(service);
+    }
+    return result;
 }
 
 /**
@@ -1548,6 +1579,7 @@ static bool libsystemd_list_visitor(void* data, void* user_data)
     info.type = service->type;
     info.restart_policy = service->restart_policy;
     libsystemd_fill_status(service, &info.status);
+    info.status_message = (service->status_message[0] != '\0') ? service->status_message : NULL;
 
     return ctx->visitor(&info, ctx->user_ptr);
 }
@@ -3448,6 +3480,11 @@ dmod_libsystemd_dif_api_declaration(1.0, libsystemd_core, int, _impl_status, ( c
     return libsystemd_core_status(unit_name, out_status);
 }
 
+dmod_libsystemd_dif_api_declaration(1.0, libsystemd_core, int, _impl_set_status_message, ( const char* unit_name, const char* message ))
+{
+    return libsystemd_core_set_status_message(unit_name, message);
+}
+
 dmod_libsystemd_dif_api_declaration(1.0, libsystemd_core, int, _impl_list, (libsystemd_visitor_t visitor, void* user_ptr))
 {
     return libsystemd_core_list(visitor, user_ptr);
@@ -3635,6 +3672,54 @@ int libsystemd_core_stop_service ( const char* unit_name )
     }
 
     return libsystemd_stop_service_internal(service);
+}
+
+/**
+ * @brief Set the text telling what a unit is doing now
+ *
+ * @param unit_name Unit name, or NULL for the unit whose tracked PID is the calling process.
+ * @param message   Text to copy (cut to ::LIBSYSTEMD_STATUS_MESSAGE_MAX characters), NULL or "" clears it.
+ *
+ * @retval 0       Set (also when the text was cut).
+ * @retval -ENOENT No such unit, or the caller is not a unit (no log: services not run by systemd call this too).
+ */
+int libsystemd_core_set_status_message(const char* unit_name, const char* message)
+{
+    libsystemd_lock();
+
+    libsystemd_service_t service = NULL;
+    if (unit_name != NULL)
+    {
+        service = libsystemd_find_service(g_services, unit_name);
+    }
+    else
+    {
+        dmosi_process_t current = dmosi_process_current();
+        if (current != NULL)
+        {
+            service = libsystemd_find_service_by_pid(g_services, (Dmod_Pid_t)dmosi_process_get_id(current));
+        }
+    }
+
+    if (service == NULL)
+    {
+        libsystemd_unlock();
+        return -ENOENT;
+    }
+
+    size_t length = 0;
+    while (message != NULL && length < LIBSYSTEMD_STATUS_MESSAGE_MAX && message[length] != '\0')
+    {
+        length++;
+    }
+    if (length > 0)
+    {
+        memcpy(service->status_message, message, length);
+    }
+    service->status_message[length] = '\0';
+
+    libsystemd_unlock();
+    return 0;
 }
 
 /**
