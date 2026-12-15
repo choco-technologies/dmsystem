@@ -1238,3 +1238,108 @@ DMOD_TEST_STEP(the_scanned_units_directory_is_not_loaded_twice_as_a_mount)
     call_mount_changed(LIBSYSTEMD_MOUNT_ROOT, false);
     DMOD_TEST_EXPECT_EQ(count_units(), 1);
 }
+
+/**
+ * @brief Closure for status_message_visitor(): the message the unit reports in the list (copied - it is valid only in the visitor)
+ */
+typedef struct
+{
+    const char* unit_name;
+    bool found;
+    bool has_message;
+    char message[LIBSYSTEMD_STATUS_MESSAGE_MAX + 8];
+} status_message_state_t;
+
+static bool status_message_visitor(const libsystemd_service_info_t* info, void* user_ptr)
+{
+    status_message_state_t* state = (status_message_state_t*)user_ptr;
+    if (strcmp(info->unit_name, state->unit_name) != 0)
+    {
+        return true;
+    }
+    state->found = true;
+    state->has_message = (info->status_message != NULL);
+    state->message[0] = '\0';
+    if (info->status_message != NULL)
+    {
+        strncpy(state->message, info->status_message, sizeof(state->message) - 1);
+        state->message[sizeof(state->message) - 1] = '\0';
+    }
+    return false;
+}
+
+/** Message of @p unit_name as `service list` sees it; has_message is false when there is none. */
+static status_message_state_t read_status_message(const char* unit_name)
+{
+    status_message_state_t state = { .unit_name = unit_name };
+    libsystemd_list(status_message_visitor, &state);
+    return state;
+}
+
+DMOD_TEST_STEP(status_message_is_set_listed_and_cleared)
+{
+    DMOD_TEST_EXPECT_EQ(libsystemd_scan(LIBSYSTEMD_METADATA_FIXTURES_DIR), 0);
+
+    status_message_state_t state = read_status_message("defaults");
+    DMOD_TEST_EXPECT_TRUE(state.found);
+    DMOD_TEST_EXPECT_FALSE(state.has_message);
+
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", "Listening"), 0);
+    state = read_status_message("defaults");
+    DMOD_TEST_EXPECT_TRUE(state.has_message);
+    DMOD_TEST_EXPECT_EQ(strcmp(state.message, "Listening"), 0);
+
+    /* the text is copied, a next message replaces it */
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", "Requesting IP"), 0);
+    state = read_status_message("defaults");
+    DMOD_TEST_EXPECT_EQ(strcmp(state.message, "Requesting IP"), 0);
+
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", NULL), 0);
+    DMOD_TEST_EXPECT_FALSE(read_status_message("defaults").has_message);
+
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", "Active"), 0);
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", ""), 0);
+    DMOD_TEST_EXPECT_FALSE(read_status_message("defaults").has_message);
+}
+
+DMOD_TEST_STEP(status_message_is_cut_to_the_limit)
+{
+    DMOD_TEST_EXPECT_EQ(libsystemd_scan(LIBSYSTEMD_METADATA_FIXTURES_DIR), 0);
+
+    char longer[101];
+    memset(longer, 'x', sizeof(longer) - 1);
+    longer[sizeof(longer) - 1] = '\0';
+
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", longer), 0);
+    status_message_state_t state = read_status_message("defaults");
+    DMOD_TEST_EXPECT_EQ((int)strlen(state.message), LIBSYSTEMD_STATUS_MESSAGE_MAX);
+    DMOD_TEST_EXPECT_EQ(state.message[LIBSYSTEMD_STATUS_MESSAGE_MAX - 1], 'x');
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("defaults", NULL), 0);
+}
+
+DMOD_TEST_STEP(status_message_rejects_unknown_unit_and_caller_that_is_not_a_unit)
+{
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("does-not-exist", "x"), -ENOENT);
+    /* the test runner was not started by libsystemd, so no unit is "the caller" */
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message(NULL, "x"), -ENOENT);
+}
+
+DMOD_TEST_STEP(status_message_of_a_library_unit_is_cleared_by_stop_and_start)
+{
+    DMOD_TEST_EXPECT_EQ(libsystemd_scan(LIBSYSTEMD_TEST_FIXTURES_DIR "/lifecycle"), 0);
+    DMOD_TEST_EXPECT_EQ(libsystemd_start_service("clock@msg", "/clocks/msg"), 0);
+
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("clock@msg", "Tracking"), 0);
+    status_message_state_t state = read_status_message("clock@msg");
+    DMOD_TEST_EXPECT_TRUE(state.found);
+    DMOD_TEST_EXPECT_EQ(strcmp(state.message, "Tracking"), 0);
+
+    DMOD_TEST_EXPECT_EQ(libsystemd_stop_service("clock@msg"), 0);
+    DMOD_TEST_EXPECT_FALSE(read_status_message("clock@msg").has_message);
+
+    /* a message set while stopped does not survive the next start */
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("clock@msg", "Stale"), 0);
+    DMOD_TEST_EXPECT_EQ(libsystemd_start_service("clock@msg", "/clocks/msg"), 0);
+    DMOD_TEST_EXPECT_FALSE(read_status_message("clock@msg").has_message);
+    DMOD_TEST_EXPECT_EQ(libsystemd_stop_service("clock@msg"), 0);
+}

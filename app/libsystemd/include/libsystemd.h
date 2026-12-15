@@ -11,6 +11,18 @@ dmod_libsystemd_api(1.0, int, _notify_main_pid, ( const char* unit_name, Dmod_Pi
 dmod_libsystemd_api(1.0, int, _set_stop_semaphore, ( dmosi_semaphore_t wakeup ));
 dmod_libsystemd_api(1.0, bool, _stop_requested, ( void ));
 dmod_libsystemd_api(1.0, int, _status, ( const char* unit_name, libsystemd_service_status_t* out_status ));
+/**
+ * @brief Set the short text telling what a unit is doing now ("Listening", "Requesting IP"); `service list` shows it
+ *
+ * @param unit_name Unit to set it for, or NULL for the unit whose process is the caller (a library unit has no process and
+ *                  has to give its name, the one it gets in its service start).
+ * @param message   The text, copied (cut to ::LIBSYSTEMD_STATUS_MESSAGE_MAX characters), or NULL or "" to clear it.
+ *
+ * It is cleared by itself when the unit starts, stops or its process exits.
+ *
+ * @return 0 on success, -ENOENT when there is no such unit (or the caller is not one), -ENODEV when libsystemd_core is not there
+ */
+dmod_libsystemd_api(1.0, int, _set_status_message, ( const char* unit_name, const char* message ));
 dmod_libsystemd_api(1.0, int, _list, (libsystemd_visitor_t visitor, void* user_ptr));
 
 dmod_libsystemd_api(1.0, int, _scan, (const char* path));
@@ -45,6 +57,7 @@ dmod_libsystemd_dif(1.0, int,  _impl_notify_main_pid, ( const char* unit_name, D
 dmod_libsystemd_dif(1.0, int,  _impl_set_stop_semaphore, ( dmosi_semaphore_t wakeup ));
 dmod_libsystemd_dif(1.0, bool, _impl_stop_requested, ( void ));
 dmod_libsystemd_dif(1.0, int,  _impl_status, ( const char* unit_name, libsystemd_service_status_t* out_status ));
+dmod_libsystemd_dif(1.0, int,  _impl_set_status_message, ( const char* unit_name, const char* message ));
 dmod_libsystemd_dif(1.0, int,  _impl_list, (libsystemd_visitor_t visitor, void* user_ptr));
 dmod_libsystemd_dif(1.0, int,  _impl_scan, (const char* path));
 dmod_libsystemd_dif(1.0, int,  _impl_parse_file, ( const char* file_path, libsystemd_service_t* service ));

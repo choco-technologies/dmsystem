@@ -27,6 +27,7 @@ DMOD_TEST_STEP(front_keeps_reports_until_the_core_takes_them)
     DMOD_TEST_EXPECT_EQ(libsystemd_start_service("bare@x1", NULL), -ENODEV);
     DMOD_TEST_EXPECT_EQ(libsystemd_stop_service("bare@x1"), -ENODEV);
     DMOD_TEST_EXPECT_EQ(libsystemd_list(NULL, NULL), -ENODEV);
+    DMOD_TEST_EXPECT_EQ(libsystemd_set_status_message("bare@x1", "x"), -ENODEV);
     DMOD_TEST_EXPECT_EQ(libsystemd_scan(TEMPLATE_ONLY_DIR), -ENODEV);
     DMOD_TEST_EXPECT_FALSE(libsystemd_stop_requested());
 

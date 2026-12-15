@@ -17,7 +17,7 @@ service restart <unit_name>
 
 | Subcommand | Calls | Behavior |
 |------------|-------|----------|
-| `list` | `libsystemd_list()` | Prints every unit currently in the registry (name, state, pid). Prints "No units are currently registered." if empty. |
+| `list` | `libsystemd_list()` | Prints every unit currently in the registry (name, state, pid and a text: what the unit reports it is doing - `libsystemd_set_status_message()` - or, when it reports nothing, its description). Prints "No units are currently registered." if empty. |
 | `status` | `libsystemd_list()` or `libsystemd_status()` | With no unit name, behaves like `list`. With one, prints just that unit's state/pid. |
 | `start <unit>` | `libsystemd_start_service()` | Starts one unit. |
 | `stop <unit>` | `libsystemd_stop_service()` | Stops one unit. |
